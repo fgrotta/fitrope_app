@@ -10,6 +10,7 @@ import 'package:fitrope_app/types/course_type.dart';
 import 'package:fitrope_app/types/fitrope_user.dart';
 import 'package:fitrope_app/utils/course_images.dart';
 import 'package:fitrope_app/utils/course_defaults.dart';
+import 'package:fitrope_app/utils/course_date_picker.dart';
 import 'package:fitrope_app/utils/course_form_validation.dart';
 import 'package:fitrope_app/utils/italian_time.dart';
 import 'package:fitrope_app/utils/course_tags.dart';
@@ -239,19 +240,22 @@ class _CourseManagementPageState extends State<CourseManagementPage> {
   }
 
   Future<void> _selectDate() async {
+    final now = DateTime.now();
+    final lastDate = latestSelectableCourseDate(now);
+
     // Per la modifica, permettere di selezionare date future anche se il corso originale era nel passato
-    DateTime firstDate = DateTime.now();
+    DateTime firstDate = now;
     if (widget.mode == 'edit' && widget.courseToEdit != null) {
       // Se stiamo modificando un corso, permettere di spostarlo nel futuro
-      firstDate = DateTime.now().subtract(const Duration(days: 1));
+      firstDate = now.subtract(const Duration(days: 1));
     }
 
     final picked = await showDatePicker(
       context: context,
       initialEntryMode: DatePickerEntryMode.calendar,
-      initialDate: startDate ?? DateTime.now(),
+      initialDate: startDate ?? now,
       firstDate: firstDate,
-      lastDate: DateTime(DateTime.now().year + 1),
+      lastDate: lastDate,
       locale: const Locale('it', 'IT'),
     );
 
