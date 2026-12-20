@@ -204,19 +204,23 @@ class _CourseManagementPageState extends State<CourseManagementPage> {
   }
 
   Future<void> _selectDate() async {
+    final now = DateTime.now();
+    final nextYear = DateTime(now.year + 1, now.month, now.day);
+    final lastDate = nextYear.add(const Duration(days: 180));
+
     // Per la modifica, permettere di selezionare date future anche se il corso originale era nel passato
-    DateTime firstDate = DateTime.now();
+    DateTime firstDate = now;
     if (widget.mode == 'edit' && widget.courseToEdit != null) {
       // Se stiamo modificando un corso, permettere di spostarlo nel futuro
-      firstDate = DateTime.now().subtract(const Duration(days: 1));
+      firstDate = now.subtract(const Duration(days: 1));
     }
     
     final picked = await showDatePicker(
       context: context,
       initialEntryMode: DatePickerEntryMode.calendar,
-      initialDate: startDate ?? DateTime.now(),
+      initialDate: startDate ?? now,
       firstDate: firstDate,
-      lastDate: DateTime(DateTime.now().year + 1),
+      lastDate: lastDate,
       locale: const Locale('it', 'IT'),
     );
     
@@ -838,4 +842,4 @@ class _CourseManagementPageState extends State<CourseManagementPage> {
     capacityController.dispose();
     super.dispose();
   }
-} 
+}
