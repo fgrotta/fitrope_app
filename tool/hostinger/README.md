@@ -8,6 +8,7 @@ doppio di una brotli livello 11 (0,90 MB). La soluzione è caricare i file già 
 | File | A cosa serve |
 |---|---|
 | `../precompress_web.py` | crea i `.br` (livello 11) accanto ai file della build |
+| `package_web.py` | verifica la build PRD e prepara lo ZIP con `.htaccess` alla radice |
 | `../../web/.htaccess` | serve il `.br` a chi accetta brotli, con Content-Type e Vary giusti |
 | `htaccess.backup` | la `.htaccess` precedente (solo cache): per tornare indietro |
 | `verify_brotli.sh` | controlla con `curl` un file servito da un server qualsiasi |
@@ -17,11 +18,16 @@ doppio di una brotli livello 11 (0,90 MB). La soluzione è caricare i file già 
 
 ## Deploy in produzione
 
+Per il rilascio usare lo [ZIP generato da GitHub Actions](../../DEPLOYMENT.md#preparare-lo-zip-prd-da-main).
+Per riprodurre le verifiche in locale dalla root del repository eseguire
+
 ```bash
-flutter build web --release
+flutter build web --wasm --release
 python3 tool/precompress_web.py build/web          # crea i .br
 python3 tool/precompress_web.py build/web --check  # facoltativo: riverifica
-# upload di build/web (con i .br e la .htaccess) su Hostinger
+tool/hostinger/local_apache_test.sh build/web
+python3 tool/hostinger/package_web.py --version "$(awk '/^version: / {print $2}' pubspec.yaml)" --zip build/hostinger.zip
+# Dopo la pubblicazione manuale su Hostinger
 tool/hostinger/verify_brotli.sh https://app.fithousemonza.it main.dart.js
 ```
 
@@ -34,7 +40,7 @@ all'originale, niente brotli per chi chiede solo gzip.
 LiteSpeed legge la sintassi Apache ma non è Apache. Prima del primo deploy con i `.br`:
 
 ```bash
-flutter build web --release && python3 tool/precompress_web.py build/web
+flutter build web --wasm --release && python3 tool/precompress_web.py build/web
 python3 tool/hostinger/make_brotli_probe.py build/web /tmp/brotli-probe
 # caricare il CONTENUTO di /tmp/brotli-probe in public_html/brotli-probe/
 tool/hostinger/verify_brotli.sh https://app.fithousemonza.it/brotli-probe main.dart.js

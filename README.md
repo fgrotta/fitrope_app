@@ -57,10 +57,17 @@ Il backup e il ripristino Firestore sono descritti nel relativo
 
 ## Rilascio Staging → PRD
 
-Procedura completa, con comandi e checklist, nel
-[runbook di rilascio Staging → PRD](docs/operations/RILASCIO_STAGING_PRD.md).
-La produzione è ferma a `main` v1.2.7: il primo rilascio di `develop` porta
-callable, rules strette e migrazione V2, e segue la sezione 16 del
+**Rilascio ordinario.** Dopo il bump su `main`, GitHub Actions prepara lo ZIP
+PRD per Hostinger. Per rigenerarlo alla stessa versione usare **Actions →
+Release PRD - Hostinger → Run workflow → main**. Seguire la
+[guida al deployment](DEPLOYMENT.md#preparare-lo-zip-prd-da-main) per scaricare,
+verificare e pubblicare manualmente il pacchetto. Firebase resta manuale.
+
+**Primo passaggio a V2.** La procedura seguente riguarda il passaggio dal
+client legacy alle callable e alle nuove rules. La migrazione si esegue
+esclusivamente su comando da terminale. Consultare il
+[runbook di rilascio Staging → PRD](docs/operations/RILASCIO_STAGING_PRD.md)
+e la sezione 16 del
 [runbook della migrazione](docs/migrations/course-model-v2/RUNBOOK.md).
 
 Decisioni da prendere prima di fissare la finestra:
@@ -95,7 +102,7 @@ Sequenza:
 5. Finestra di manutenzione: pagina di manutenzione, freeze, schede chiuse.
 6. Migrazione: apply corsi, apply utenti, reconcile, verify (`failures: 0`),
    apply idempotente.
-7. Build web, upload su Hostinger e **subito dopo**
+7. Estrarre lo ZIP verificato su Hostinger e **subito dopo** eseguire
    `firebase deploy --project prod --only firestore:rules`.
 8. Verify, controllo `version.json`, cache e Brotli, smoke test con account
    concordati.
