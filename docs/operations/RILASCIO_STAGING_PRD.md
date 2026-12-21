@@ -1,9 +1,13 @@
 # Runbook di rilascio Staging → PRD
 
-Procedura operativa per portare in produzione la versione verificata su staging.
-Il primo rilascio di `develop` in PRD non è un semplice deploy: la produzione è
-ferma a `main` v1.2.7 (client che scrive direttamente su Firestore, 7 Functions,
-nessuna rules versionata), mentre `develop` sposta iscrizioni, abbonamenti e
+Questa procedura riguarda il **primo passaggio a V2**. Per i rilasci successivi
+seguire la [procedura ordinaria](../../DEPLOYMENT.md#pubblicazione-manuale).
+La migrazione si avvia esclusivamente da terminale. Né il bump su `main` né
+la rigenerazione manuale dello ZIP eseguono operazioni sui dati PRD.
+
+Al rilevamento del 27 ottobre 2026 la produzione era su `main` v1.2.7
+(client che scrive direttamente su Firestore, 7 Functions, nessuna rules
+versionata). Il primo rilascio di `develop` sposta iscrizioni, abbonamenti e
 provisioning nelle callable, introduce rules strette e richiede la migrazione
 batch del modello corsi/abbonamenti V2.
 
@@ -26,7 +30,7 @@ prodotto) e rimanda a esso per i comandi della migrazione, senza duplicarli.
 | Codice | `develop`, deploy automatico a ogni push (`staging.yml`) | `main` v1.2.7, deploy manuale |
 | Auth e Firestore | Progetto separato; oggi in modalità clone (vedi sotto) | Dati reali e autenticazione utenti attivi |
 | Functions | 22 function live, `nodejs22`, principalmente `europe-west8` | 7 function live, tra cui 4 assenti dal codice di `develop` (vedi sotto) |
-| Web | GitHub Pages, `APP_ENV=staging`, config Firebase da GitHub `vars`, branding TEST | Hostinger, build e upload manuali, config Firebase PRD nel repository |
+| Web | GitHub Pages, `APP_ENV=staging`, config Firebase da GitHub `vars`, branding TEST | ZIP da Actions, upload manuale su Hostinger, config Firebase PRD nel repository |
 | Rules | Il workflow in modalità clone genera rules limitate a cinque UID QA | Rules live **non versionate**: `firestore.rules` non esiste su `main` |
 | Indici Firestore | Nessun indice composito o override | Nessun indice composito o override |
 | Env Functions | `.env.fit-rope-staging` generato dal workflow (`APP_ENV=staging`, allowlist, clone) | `functions/.env.fit-rope-app-1f575` versionato: solo `WHATSAPP_DEMO_MODE=test`, **mai** `APP_ENV` |
@@ -134,8 +138,10 @@ manda WhatsApp reali e a pagamento.
       controllo di aggiornamento della PWA in `web/index.html` si basa su quel file.
 - [ ] Verificare che quel commit sia equivalente a quello verificato su staging
       (`git diff <sha-staging> <sha-bump>` deve mostrare solo `pubspec.yaml`).
-- [ ] CI verde: test Flutter, analyze, format, build web, test unitari Functions
-      e test d'integrazione Emulator. `release.yml` valida soltanto, non pubblica.
+- [ ] CI verde, inclusi test Flutter, build web e test Functions unitari e di
+      integrazione. [Scaricare lo ZIP PRD](../../DEPLOYMENT.md#preparare-lo-zip-prd-da-main)
+      dalla run di Version Bump o da Release PRD - Hostinger su `main`.
+      Confrontare lo SHA del bump e lo SHA-256 del file con il riepilogo.
 - [ ] Ultimo deploy staging verde, smoke test compreso; QA manuale su staging
       di login, iscrizione/disiscrizione, waitlist, abbonamenti, presenze,
       regolamento.
@@ -335,22 +341,14 @@ Web nuova con rules vecchie non registra utenti; web vecchia con rules nuove
 fallisce su registrazione e creazione utenti. Le due pubblicazioni vanno una
 dietro l'altra, a manutenzione ancora attiva.
 
-```bash
-flutter pub get
-flutter build web --wasm --release
-python3 tool/precompress_web.py build/web
-```
-
-- [ ] Build senza `--dart-define` (default `APP_ENV=prod`, Firebase PRD) e
-      senza `tool/apply_test_branding.py`. Controllare `build/web/version.json`
-      (versione del commit di bump) e la presenza di `build/web/.htaccess`.
-- [ ] Il comando di build è lo stesso della CI (`ci.yml`, `release.yml`) del
-      commit rilasciato.
-- [ ] Prima del primo upload con `.htaccess` nuova: prova Apache locale
-      (`tool/hostinger/local_apache_test.sh`); una `.htaccess` rotta dà 500 su
-      tutto il sito. Conservare una copia della build e della `.htaccess`
-      attualmente online per il rollback.
-- [ ] Upload di `build/web` su Hostinger, sostituendo la pagina di manutenzione.
+- [ ] Usare lo ZIP già verificato per il commit di bump. La pipeline compila in
+      modalità PRD, precomprime i file e prova la `.htaccess` su Apache.
+      Verificare che `version.json`, `index.html` e `.htaccess` siano alla radice.
+- [ ] Conservare una copia della build e della `.htaccess` online per il rollback.
+      Alla prima attivazione di Brotli, eseguire anche la
+      [prova isolata su Hostinger](../../tool/hostinger/README.md#prima-volta-prova-isolata).
+- [ ] Caricare ed estrarre lo ZIP nella root del sito su Hostinger, sostituendo
+      la pagina di manutenzione. Rimuovere lo ZIP dal sito.
 - [ ] **Subito dopo**: diff di `firestore.rules` contro le rules approvate e
       `firebase deploy --project prod --only firestore:rules`.
 

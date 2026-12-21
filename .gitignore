@@ -58,6 +58,9 @@ macos/Podfile
 # Credenziali test E2E (NON committare)
 integration_test/test_env.json
 
+# Manifest e report locali della migrazione V2 (dati personali)
+/.context/migrations/
+
 # Firebase Functions runtime configuration (local/deploy generated)
 /functions/.env.*
 !/functions/.env.staging.example

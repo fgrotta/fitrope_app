@@ -21,12 +21,50 @@ Questo progetto utilizza GitHub Actions per automatizzare il processo di build e
 - **Azioni**: **Solo validazione** — test, analisi, formattazione, build web wasm, test Functions unit e integrazione
 - **Trigger**: Push e Pull Request
 
-### Processo di Release
+### Preparare lo ZIP PRD da main
 
-1. **Sviluppo**: feature branch, PR verso `develop`
-2. **Test PR**: ogni Pull Request verso `main` o `develop` attiva `ci.yml`
-3. **Staging**: ogni merge/push su `develop` attiva `staging.yml`, che testa **e deploya** l'ambiente staging (vedi sotto)
-4. **Release in produzione**: il branch `release` esegue solo i gate di validazione. **Il deploy in produzione è manuale**: `flutter build web --wasm --release`, poi `python3 tool/precompress_web.py build/web` (file `.br` per la brotli, vedi `tool/hostinger/README.md`) e upload di `build/web` sull'hosting Hostinger; dopo l'upload `tool/hostinger/verify_brotli.sh https://app.fithousemonza.it main.dart.js` deve dare `ESITO: OK`. Le Cloud Functions di produzione si deployano con `firebase deploy --project prod --only functions`.
+1. Verificare su staging la versione di `develop` da promuovere. Dopo il merge
+   su `main`, **Version Bump** incrementa la patch in `pubspec.yaml` e passa a
+   `release.yml` lo SHA pubblicato. Il riepilogo del job indica lo SHA del bump,
+   che è successivo al commit di merge mostrato da GitHub per la run.
+2. Aprire **Actions → Version Bump** e selezionare la run. Per rigenerare lo ZIP
+   senza incrementare la versione, scegliere **Actions → Release PRD - Hostinger
+   → Run workflow → main**. Attendere che il commit di bump sia su `main`.
+   Non rieseguire l'intero workflow Version Bump per ricreare lo ZIP.
+3. Scaricare `fit-house-prd-v<versione>-<sha7>.zip` dal riepilogo o da
+   **Artifacts** entro 30 giorni. Verificare SHA del commit, versione e dimensione.
+   Su macOS, confrontare `shasum -a 256 <file.zip>` con lo SHA-256 nel riepilogo.
+
+Il pacchetto viene pubblicato solo dopo i test Functions ed Emulator Suite
+(`demo-fitrope`), i controlli Flutter, la build WASM, le verifiche di Firebase
+PRD e OneSignal nei bundle, del branding, della versione e di Brotli su Apache.
+Il workflow non riceve credenziali Firebase PRD e non esegue deploy o migrazioni
+su dati reali. Se un controllo fallisce, correggere la causa prima del rilancio.
+
+### Pubblicazione manuale
+
+**Primo passaggio a V2.** Seguire il [runbook di rilascio](docs/operations/RILASCIO_STAGING_PRD.md).
+Prima di pubblicare la web servono backup, Functions compatibili e migrazione
+verificata. Eseguire la [migrazione V2](docs/migrations/course-model-v2/RUNBOOK.md)
+solo da terminale, su comando esplicito. Conservare manifest e CSV esclusivamente
+in `.context/migrations/`. Pubblicare le rules subito dopo la web nella stessa
+finestra di manutenzione.
+
+**Rilasci ordinari dopo il passaggio a V2**
+
+1. Conservare la web precedente con la sua `.htaccess` per il rollback. Per le
+   modifiche backend, usare lo stesso commit dello ZIP e predisporre i backup
+   necessari. Pubblicare le Functions solo se richiesto dal rilascio con
+   `firebase deploy --project prod --only functions`.
+2. Estrarre lo ZIP nella root di `app.fithousemonza.it` su Hostinger. Verificare
+   che `index.html` e `.htaccess` siano alla radice e che i file `.br` siano
+   accanto agli originali. Rimuovere lo ZIP dal sito dopo l'estrazione.
+3. Se previste, pubblicare le rules con `firebase deploy --project prod --only firestore:rules`
+   secondo l'ordine di compatibilità del rilascio. Nessuna migrazione di routine.
+4. Verificare `https://app.fithousemonza.it/version.json`, login e funzionalità
+   interessate da una sessione nuova. Il comando
+   `tool/hostinger/verify_brotli.sh https://app.fithousemonza.it main.dart.js`
+   deve restituire `ESITO: OK`.
 
 ### Ambiente Staging
 
@@ -43,7 +81,7 @@ Progetto Firebase separato (`fit-rope-staging`), sito su GitHub Pages, tutto aut
 
 #### Web
 - **Directory**: `build/web`
-- **Produzione**: https://app.fithousemonza.it — Hostinger, upload **manuale** di `build/web`
+- **Produzione**: https://app.fithousemonza.it — Hostinger, upload ed estrazione manuale dello ZIP PRD
 - **Staging**: https://fgrotta.github.io/fitrope_app/ — GitHub Pages via `actions/deploy-pages` (artifact, nessun branch `gh-pages`), automatico da `develop`
 
 ### Configurazione Locale

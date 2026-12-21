@@ -449,8 +449,8 @@ fotografie storiche. Non descrivono lo stato live al momento del cutover.
 7. Eseguire `--verify --scope=all`: attesi `failures: 0`, zero residui HYROX,
    `enrollmentBlockers: 0` ed exit code 0. Ripetere l'apply con lo stesso
    manifest: convertiti `ALREADY_APPLIED`, esclusi `SKIPPED`, zero scritture.
-8. Eseguire `flutter build web --wasm --release`, pubblicare `build/web/` su
-   Hostinger e subito dopo eseguire
+8. Pubblicare su Hostinger lo [ZIP PRD verificato](../../../DEPLOYMENT.md#preparare-lo-zip-prd-da-main)
+   dello stesso commit delle Functions e subito dopo eseguire
    `firebase deploy --project prod --only firestore:rules` nella stessa
    finestra. La web nuova con rules vecchie non può registrare
    utenti; la web vecchia con rules nuove fallisce sulla registrazione e sulla
