@@ -1,3 +1,4 @@
+import 'package:fitrope_app/utils/refresh_manager.dart';
 import 'package:fitrope_app/api/authentication/get_users.dart';
 import 'package:fitrope_app/api/authentication/get_users_with_expiring_certificates.dart';
 import 'package:fitrope_app/api/authentication/get_users_with_expiring_subscriptions.dart';
@@ -10,8 +11,9 @@ import 'package:fitrope_app/api/authentication/get_users_with_expiring_subscript
 /// - Cache degli utenti principali
 /// - Cache degli utenti con certificati in scadenza
 /// - Cache degli utenti con abbonamenti in scadenza
-void invalidateAllUserCaches() {
+void invalidateAllUserCaches({bool notify = true}) {
   invalidateUsersCache();
-  invalidateUsersWithExpiringCertificatesCache();
-  invalidateUsersWithExpiringSubscriptionsCache();
+  invalidateUsersWithExpiringCertificatesCache(notify: false);
+  invalidateUsersWithExpiringSubscriptionsCache(notify: false);
+  if (notify) RefreshManager().notifyRefresh();
 }

@@ -55,8 +55,7 @@ Future<SignInResponse> signInWithEmailPassword(
       store.dispatch(FinishLoadingAction());
 
       if (userData != null) {
-        var fitropeUser = FitropeUser.fromJson(userData);
-
+        final fitropeUser = await prepareLoginProfile(uid, userData);
         // Controlla se l'utente è attivo
         if (!fitropeUser.isActive) {
           // Disconnetti l'utente da Firebase Auth
@@ -65,23 +64,6 @@ Future<SignInResponse> signInWithEmailPassword(
               error:
                   "Il tuo account è stato disattivato. Contatta l'amministratore per maggiori informazioni.");
         }
-
-        // Best effort: per i nuovi signup il server completa la prova dal
-        // marker create-only. I profili legacy ricevono un no-op.
-        try {
-          await grantSignupTrial();
-          final refreshed = await getUserData(uid);
-          if (refreshed != null) fitropeUser = FitropeUser.fromJson(refreshed);
-        } catch (error) {
-          print('Retry prova signup fallito: $error');
-        }
-
-        // Popola la cache degli utenti in background
-        unawaited(getUsers().catchError((error) {
-          // Gestione silenziosa degli errori - non blocca il processo di login
-          print('Background cache population failed: $error');
-          return <FitropeUser>[];
-        }));
 
         print(
             '🔔 [Login] Registrazione utente su OneSignal — uid: ${fitropeUser.uid}, email: ${fitropeUser.email}');
@@ -117,4 +99,35 @@ Future<SignInResponse> signInWithEmailPassword(
 
   store.dispatch(FinishLoadingAction());
   return SignInResponse(error: "Email o password sbagliati");
+}
+
+Future<FitropeUser> prepareLoginProfile(
+  String uid,
+  Map<String, dynamic> userData, {
+  Future<void> Function() grant = grantSignupTrial,
+  Future<Map<String, dynamic>?> Function(String) reload = getUserData,
+  Future<List<FitropeUser>> Function() preload = getUsers,
+}) async {
+  SimulationSession.assertNotSimulating('prepareLoginProfile');
+  var fitropeUser = FitropeUser.fromJson(userData);
+  if (!fitropeUser.isActive) return fitropeUser;
+  // Il marker è scritto alla registrazione. Solo una prova ancora
+  // pendente richiede la callable e il profilo aggiornato.
+  if (userData['signupTrialRequested'] == true) {
+    try {
+      await grant();
+      final refreshed = await reload(uid);
+      if (refreshed != null) fitropeUser = FitropeUser.fromJson(refreshed);
+    } catch (error) {
+      print('Retry prova signup fallito: $error');
+    }
+  }
+
+  if (fitropeUser.role == 'Admin') {
+    unawaited(preload().catchError((error) {
+      print('Background cache population failed: $error');
+      return <FitropeUser>[];
+    }));
+  }
+  return fitropeUser;
 }

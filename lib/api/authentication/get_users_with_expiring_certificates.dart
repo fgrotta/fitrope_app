@@ -1,42 +1,36 @@
-import "package:flutter/foundation.dart";
+import 'package:flutter/foundation.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fitrope_app/types/fitrope_user.dart';
 import 'package:fitrope_app/api/authentication/get_users.dart';
-import 'package:fitrope_app/utils/certificate_alerts.dart';
+import 'package:fitrope_app/utils/async_read_cache.dart';
 import 'package:fitrope_app/utils/refresh_manager.dart';
+import 'package:fitrope_app/utils/certificate_alerts.dart';
 
-List<FitropeUser>? _cachedUsersWithExpiringCertificates;
-DateTime? _lastCacheTimeWithExpiringCertificates;
-const Duration _cacheDurationWithExpiringCertificates = Duration(minutes: 5);
+Expando<AsyncReadCache<List<FitropeUser>>> _caches = Expando();
 
-/// Soci con un abbonamento valido e un certificato medico mancante, scaduto o
-/// in scadenza ([usersNeedingCertificateAttention]), già ordinati. Filtra in
-/// memoria su [getUsers]: una query Firestore su `certificatoScadenza` non
-/// vedrebbe chi il certificato non l'ha mai avuto.
-Future<List<FitropeUser>> getUsersWithExpiringCertificates() async {
+/// Derived in memory from getUsers, sharing its pending Firestore read.
+Future<List<FitropeUser>> getUsersWithExpiringCertificates({
+  FirebaseFirestore? firestore,
+  DateTime Function()? clock,
+}) async {
   try {
-    if (_cachedUsersWithExpiringCertificates != null &&
-        _lastCacheTimeWithExpiringCertificates != null) {
-      final timeSinceLastCache =
-          DateTime.now().difference(_lastCacheTimeWithExpiringCertificates!);
-      if (timeSinceLastCache < _cacheDurationWithExpiringCertificates) {
-        return _cachedUsersWithExpiringCertificates!;
-      }
-    }
-
-    _cachedUsersWithExpiringCertificates =
-        usersNeedingCertificateAttention(await getUsers());
-    _lastCacheTimeWithExpiringCertificates = DateTime.now();
-
-    return _cachedUsersWithExpiringCertificates!;
+    final db = firestore ?? FirebaseFirestore.instance;
+    final cache = _caches[db] ??= AsyncReadCache(
+      const Duration(minutes: 5),
+      clock: clock,
+    );
+    return await cache.read(() async {
+      final users = await getUsers(firestore: db, clock: clock);
+      return usersNeedingCertificateAttention(users,
+          now: (clock ?? DateTime.now)());
+    });
   } catch (e) {
     debugPrint('Errore nel caricamento utenti con certificati in scadenza: $e');
     return [];
   }
 }
 
-// Funzione per invalidare la cache (utile quando si vuole forzare un refresh)
-void invalidateUsersWithExpiringCertificatesCache() {
-  _cachedUsersWithExpiringCertificates = null;
-  _lastCacheTimeWithExpiringCertificates = null;
-  RefreshManager().notifyRefresh();
+void invalidateUsersWithExpiringCertificatesCache({bool notify = true}) {
+  _caches = Expando();
+  if (notify) RefreshManager().notifyRefresh();
 }

@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseFirestore;
 import 'package:fitrope_app/api/courses/get_courses.dart';
 import 'package:fitrope_app/api/courses/subscribe_to_course.dart';
 import 'package:fitrope_app/api/courses/delete_course.dart';
@@ -18,7 +19,7 @@ import 'package:fitrope_app/utils/course_filters.dart';
 import 'package:fitrope_app/utils/get_course_state.dart';
 import 'package:fitrope_app/utils/user_display_utils.dart';
 import 'package:fitrope_app/utils/regolamento_helper.dart';
-import 'package:fitrope_app/utils/italian_time.dart';
+import 'package:fitrope_app/utils/course_snapshot.dart';
 import 'package:fitrope_app/state/actions.dart';
 import 'package:fitrope_app/state/state.dart';
 import 'package:fitrope_app/state/store.dart';
@@ -35,7 +36,8 @@ import 'package:fitrope_app/utils/attendance_ui_helper.dart';
 import 'package:fitrope_app/utils/refresh_current_user.dart';
 
 class CalendarPage extends StatefulWidget {
-  const CalendarPage({super.key});
+  const CalendarPage({super.key, this.firestore});
+  final FirebaseFirestore? firestore;
 
   @override
   State<CalendarPage> createState() => _CalendarPageState();
@@ -44,13 +46,19 @@ class CalendarPage extends StatefulWidget {
 class _CalendarPageState extends State<CalendarPage> {
   DateTime firstDate = DateTime(DateTime.now().year - 1, 1, 1);
   DateTime lastDate = DateTime(DateTime.now().year + 1, 12, 31);
-  List<Course> courses = [];
   List<FitropeUser> trainers = [];
-  Map<String, List<Course>> coursesByDate = {};
-  List<Course> selectedCourses = [];
-  late FitropeUser user;
+  List<Course> get selectedCourses => store.state.courseDays.on(currentDate);
+  late final FitropeUser _initialUser;
+  // Follow profile updates, but never adopt the next identity while this
+  // route is still mounted during a simulation or account change.
+  FitropeUser get user {
+    final current = store.state.user;
+    return current != null && current.uid == _initialUser.uid
+        ? current
+        : _initialUser;
+  }
+
   late DateTime currentDate;
-  var pattern = "yyyy-MM-dd";
   final defaultTimeOfDay = const TimeOfDay(hour: 19, minute: 0);
 
   // Filtro della lista corsi, su un'unica dimensione: la tipologia. Set vuoto
@@ -85,64 +93,37 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   void initState() {
     currentDate = DateTime.now();
-    user = store.state.user!;
+    _initialUser = store.state.user!;
     // Una volta sola, all'apertura: il calendario parte sulla tipologia a cui
     // l'utente ha davvero accesso (staff e accessi ambigui restano su "Tutti").
     // Dopo, ogni tocco sui chip ha la precedenza.
     _typeFilter.addAll(defaultTypeFilterForUser(user));
-    getTrainers().then((List<FitropeUser> response) {
+    getTrainers(firestore: widget.firestore).then((List<FitropeUser> response) {
       if (!mounted) return;
       setState(() {
         trainers = response;
       });
     });
-    getAllCourses().then((List<Course> response) {
-      if (!mounted) return;
-      setState(() {
-        refreshCourseMap(response);
-        onSelectDate(DateTime.now());
-      });
+    getAllCourses(firestore: widget.firestore).then((List<Course> response) {
+      if (!mounted ||
+          !isCurrentCourseRead(response, firestore: widget.firestore)) {
+        return;
+      }
+      store.dispatch(SetAllCoursesAction(response));
     });
     super.initState();
   }
 
-  void refreshCourseMap(List<Course> response) {
-    coursesByDate.clear();
-    store.dispatch(SetAllCoursesAction(response));
-    courses = response;
-    for (Course course in response) {
-      updateCourseToMap(course, null);
-    }
-  }
-
-  void updateCourseToMap(Course newCourse, Course? oldCourse) {
-    if (oldCourse != null) {
-      removeCoruseFromMap(oldCourse);
-    }
-    DateTime courseDate = toItalianTime(newCourse.startDate.toDate());
-    String indexDate = DateFormat(pattern).format(courseDate);
-    if (!coursesByDate.containsKey(indexDate)) {
-      coursesByDate[indexDate] = [];
-    }
-    coursesByDate[indexDate]!.add(newCourse);
-  }
-
-  void removeCoruseFromMap(Course oldCourse) {
-    coursesByDate[DateFormat(pattern)
-            .format(toItalianTime(oldCourse.startDate.toDate()))]!
-        .remove(oldCourse);
-  }
-
   Future<void> updateCourses() async {
     invalidateUsersCache();
-    user = store.state.user!;
     invalidateCoursesCache();
-    selectedCourses = [];
     try {
-      final response = await getAllCourses();
-      if (!mounted) return;
-      refreshCourseMap(response);
-      onSelectDate(currentDate);
+      final response = await getAllCourses(firestore: widget.firestore);
+      if (!mounted ||
+          !isCurrentCourseRead(response, firestore: widget.firestore)) {
+        return;
+      }
+      _accordion.collapse();
       store.dispatch(SetAllCoursesAction(response));
     } catch (error) {
       debugPrint('Errore nell\'aggiornamento dei corsi: $error');
@@ -151,11 +132,6 @@ class _CalendarPageState extends State<CalendarPage> {
 
   void onSelectDate(DateTime selectedDate) {
     currentDate = selectedDate;
-    selectedCourses = [];
-    String indexDate = DateFormat(pattern).format(selectedDate);
-    if (coursesByDate[indexDate] != null) {
-      selectedCourses = coursesByDate[indexDate]!;
-    }
     // Cambiando giorno si riparte da tutte chiuse: la riga aperta apparteneva
     // alla giornata precedente. NB: i filtri invece NON si azzerano.
     _accordion.collapse();
@@ -413,7 +389,7 @@ class _CalendarPageState extends State<CalendarPage> {
     );
   }
 
-  Widget _buildCalendar() {
+  Widget _buildCalendar(Set<int> filledDays) {
     // Default: mese su desktop, settimana su mobile/tablet. Il toggle dell'utente
     // ha la precedenza (valore esplicito di _monthExpanded).
     final expanded = _monthExpanded ?? isDesktop(context);
@@ -430,12 +406,15 @@ class _CalendarPageState extends State<CalendarPage> {
             label: Text(expanded ? 'Vista settimana' : 'Vista mese'),
           ),
         ),
-        if (expanded) _buildMonthCalendar() else _buildWeekStrip(),
+        if (expanded)
+          _buildMonthCalendar(filledDays)
+        else
+          _buildWeekStrip(filledDays),
       ],
     );
   }
 
-  Widget _buildMonthCalendar() {
+  Widget _buildMonthCalendar(Set<int> filledDays) {
     return Theme(
       data: ThemeData(
         colorScheme:
@@ -465,16 +444,14 @@ class _CalendarPageState extends State<CalendarPage> {
         initialDate: currentDate,
         firstDate: firstDate,
         lastDate: lastDate,
-        filledDays: courses
-            .map((Course course) => toItalianTime(course.startDate.toDate()))
-            .toList(),
+        filledDays: filledDays,
       ),
     );
   }
 
   // Striscia settimanale: la settimana (lun-dom) del giorno selezionato,
   // con frecce per cambiare settimana e pallino sui giorni con corsi.
-  Widget _buildWeekStrip() {
+  Widget _buildWeekStrip(Set<int> filledDays) {
     final monday =
         currentDate.subtract(Duration(days: currentDate.weekday - 1));
     final days = List.generate(7, (i) => monday.add(Duration(days: i)));
@@ -521,9 +498,7 @@ class _CalendarPageState extends State<CalendarPage> {
         const SizedBox(height: 4),
         Row(
           children: days.map((d) {
-            final hasCourses =
-                coursesByDate[DateFormat(pattern).format(d)]?.isNotEmpty ??
-                    false;
+            final hasCourses = filledDays.contains(calendarDayKey(d));
             final isSelected = d.year == currentDate.year &&
                 d.month == currentDate.month &&
                 d.day == currentDate.day;
@@ -764,7 +739,12 @@ class _CalendarPageState extends State<CalendarPage> {
     // solo open/personal_trainer, quindi un corso Hyrox o Hey Mamma finiva
     // sotto l'intestazione sbagliata. La tipologia reale (dai `tags`) è ora
     // sulla card, come colore di accento e badge.
-    final visible = applyCourseFilters(selectedCourses, types: _typeFilter);
+    final day = selectedCourses;
+    final visible = _typeFilter.isEmpty
+        ? day
+        : day
+            .where((course) => courseMatchesFilters(course, types: _typeFilter))
+            .toList();
     if (visible.isEmpty) return _buildFilteredEmptyState();
 
     return _buildAgenda(visible);
@@ -908,9 +888,11 @@ class _CalendarPageState extends State<CalendarPage> {
     final bool isDesktopLayout = screenType == ScreenType.desktop ||
         screenType == ScreenType.largeDesktop;
 
-    return StoreConnector<AppState, AppState>(
-        converter: (store) => store.state,
-        builder: (context, state) {
+    return StoreConnector<AppState, (CourseDays, FitropeUser)>(
+        distinct: true,
+        converter: (store) => (store.state.courseDays, user),
+        builder: (context, view) {
+          final days = view.$1;
           return Stack(
             children: [
               SingleChildScrollView(
@@ -934,7 +916,7 @@ class _CalendarPageState extends State<CalendarPage> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  _buildCalendar(),
+                                  _buildCalendar(days.filledDays),
                                   const SizedBox(height: 16),
                                   _buildActionButtons(),
                                 ],
@@ -958,7 +940,7 @@ class _CalendarPageState extends State<CalendarPage> {
                           ],
                         )
                       else ...[
-                        _buildCalendar(),
+                        _buildCalendar(days.filledDays),
                         Padding(
                           padding: const EdgeInsets.all(10),
                           child: Column(

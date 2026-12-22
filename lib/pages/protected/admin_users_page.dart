@@ -28,7 +28,9 @@ enum AbbonamentoScadenzaListFilter {
 }
 
 class AdminUsersPage extends StatefulWidget {
-  const AdminUsersPage({super.key});
+  const AdminUsersPage({super.key, this.loadUsers});
+
+  final Future<List<FitropeUser>> Function()? loadUsers;
 
   @override
   State<AdminUsersPage> createState() => _AdminUsersPageState();
@@ -41,7 +43,6 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
   TextEditingController searchController = TextEditingController();
   ScrollController scrollController = ScrollController();
   bool isLoading = true;
-  bool isLoadingMore = false;
   bool hasMore = true;
   late FitropeUser user;
   static const int _itemsPerPage = 20; // Numero di utenti da caricare per volta
@@ -207,7 +208,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     });
 
     try {
-      final usersList = await getUsers();
+      final usersList = await (widget.loadUsers ?? getUsers)();
       if (!mounted) return;
 
       setState(() {
@@ -226,92 +227,62 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
   }
 
   void _loadMoreUsers() {
-    if (isLoadingMore || !hasMore) return;
-
+    if (!hasMore) return;
     setState(() {
-      isLoadingMore = true;
-    });
-
-    // Simula un piccolo delay per evitare troppe chiamate
-    Future.delayed(const Duration(milliseconds: 100), () {
-      if (!mounted) return;
-
-      final currentLength = displayedUsers.length;
-      final nextLength = currentLength + _itemsPerPage;
-
-      setState(() {
-        displayedUsers = filteredUsers.take(nextLength).toList();
-        hasMore = nextLength < filteredUsers.length;
-        isLoadingMore = false;
-      });
+      final nextLength = displayedUsers.length + _itemsPerPage;
+      displayedUsers = filteredUsers.take(nextLength).toList();
+      hasMore = nextLength < filteredUsers.length;
     });
   }
 
   void _applyFilters() {
-    setState(() {
-      var result = users;
-
-      // Filtro testo (nome/email)
-      final query = searchController.text.trim();
-      if (query.isNotEmpty) {
-        final searchQuery = query.toLowerCase();
-        result = result.where((u) {
-          final fullName = '${u.name} ${u.lastName}'.toLowerCase();
-          final email = u.email.toLowerCase();
-          return fullName.contains(searchQuery) || email.contains(searchQuery);
-        }).toList();
+    final query = searchController.text.trim().toLowerCase();
+    final now = DateTime.now();
+    final result = users.where((u) {
+      if (activeFilter != null && u.isActive != activeFilter) {
+        return false;
       }
-
-      // Filtro tag
-      if (selectedTagFilter != null) {
-        result = result
-            .where((u) => u.tipologiaCorsoTags.contains(selectedTagFilter!))
-            .toList();
+      if (selectedTagFilter != null &&
+          !u.tipologiaCorsoTags.contains(selectedTagFilter)) {
+        return false;
       }
-
-      // Filtro tipologia abbonamento
-      if (selectedTipologiaFilter != null) {
-        result = result
-            .where((u) => u.tipologiaIscrizione == selectedTipologiaFilter)
-            .toList();
+      if (selectedTipologiaFilter != null &&
+          u.tipologiaIscrizione != selectedTipologiaFilter) {
+        return false;
       }
-
-      // Filtro stato (attivi / disattivati)
-      if (activeFilter != null) {
-        result = result.where((u) => u.isActive == activeFilter).toList();
+      if (query.isNotEmpty &&
+          !'${u.name} ${u.lastName}'.toLowerCase().contains(query) &&
+          !u.email.toLowerCase().contains(query)) {
+        return false;
       }
-
-      // Filtro scadenza abbonamento (solo Admin)
       if (user.role == 'Admin') {
         switch (_abbonamentoScadenzaFilter) {
           case AbbonamentoScadenzaListFilter.tutti:
             break;
           case AbbonamentoScadenzaListFilter.inScadenzaProssimi30Giorni:
-            result = result
-                .where((u) => hasSubscriptionExpiringInNext30Days(u))
-                .toList();
+            if (!hasSubscriptionExpiringInNext30Days(u, now: now)) {
+              return false;
+            }
             break;
           case AbbonamentoScadenzaListFilter.senzaScadenza:
-            result = result
-                .where((u) => u.subscriptionModelVersion >= 2
-                    ? u.activeSubscriptions.isEmpty
-                    : u.fineIscrizione == null)
-                .toList();
+            if (u.subscriptionModelVersion >= 2
+                ? u.activeSubscriptions.isNotEmpty
+                : u.fineIscrizione != null) {
+              return false;
+            }
             break;
         }
-
-        final now = DateTime.now();
-        result = result
-            .where((u) =>
-                matchesCertificatoFilter(u, _certificatoFilter, now: now))
-            .toList();
+        if (!matchesCertificatoFilter(u, _certificatoFilter, now: now)) {
+          return false;
+        }
       }
-
+      return true;
+    }).toList();
+    setState(() {
       filteredUsers = result;
-      displayedUsers = [];
-      hasMore = true;
+      displayedUsers = result.take(_itemsPerPage).toList();
+      hasMore = displayedUsers.length < result.length;
     });
-    _loadMoreUsers();
   }
 
   void filterUsers(String query) {
@@ -478,6 +449,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     final bool isAdmin = user.role == 'Admin';
 
     final tagDropdown = DropdownButtonFormField<String?>(
+      isExpanded: true,
       initialValue: selectedTagFilter,
       decoration: const InputDecoration(
         labelText: 'Tag',
@@ -497,6 +469,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     );
 
     final tipologiaDropdown = DropdownButtonFormField<TipologiaIscrizione?>(
+      isExpanded: true,
       initialValue: selectedTipologiaFilter,
       decoration: const InputDecoration(
         labelText: 'Tipologia abbonamento',
@@ -518,6 +491,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     );
 
     final statoDropdown = DropdownButtonFormField<bool?>(
+      isExpanded: true,
       initialValue: activeFilter,
       decoration: const InputDecoration(
         labelText: 'Stato',
@@ -538,6 +512,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
 
     final Widget? scadenzaAbbonamentoFilterDropdown = isAdmin
         ? DropdownButtonFormField<AbbonamentoScadenzaListFilter>(
+            isExpanded: true,
             initialValue: _abbonamentoScadenzaFilter,
             decoration: const InputDecoration(
               labelText: 'Scadenza abbonamento',
@@ -569,6 +544,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
 
     final Widget? certificatoFilterDropdown = isAdmin
         ? DropdownButtonFormField<CertificatoListFilter>(
+            isExpanded: true,
             initialValue: _certificatoFilter,
             decoration: const InputDecoration(
               labelText: 'Certificato medico',
@@ -724,7 +700,8 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                         columnWidth:
                             const FixedColumnWidth(_userTableDateColumnWidth),
                         tooltip: 'Scadenza certificato medico',
-                        label: _userTableEllipsisText('Certificato'),
+                        label: Expanded(
+                            child: _userTableEllipsisText('Certificato')),
                       ),
                     ],
                     const DataColumn(label: Text('Azioni')),

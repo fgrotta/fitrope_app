@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:fitrope_app/firebase_options.dart';
 import 'package:fitrope_app/main.dart';
+import 'package:fitrope_app/pages/welcome/splash_screen.dart';
 import 'package:fitrope_app/state/store.dart';
 import 'package:flutter_redux/flutter_redux.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,7 +15,7 @@ bool _firebaseReady = false;
 ///
 /// Replica il minimo dell'init di `main.dart` SENZA OneSignal (che richiede il
 /// browser/SDK e non serve ai test) e supera lo SplashScreen, che ha un delay
-/// di 2s e uno spinner infinito (quindi non si può usare `pumpAndSettle` lì).
+/// di 500 ms e uno spinner infinito (quindi non si può usare `pumpAndSettle` lì).
 Future<void> launchTestApp(WidgetTester tester) async {
   if (!_firebaseReady) {
     await Firebase.initializeApp(
@@ -33,10 +34,10 @@ Future<void> launchTestApp(WidgetTester tester) async {
     StoreProvider(store: store, child: const MyApp()),
   );
 
-  // SplashScreen: aspetta il redirect reale (Future.delayed di 2s).
+  // Attende il redirect effettivo, anche se il ripristino Auth è lento.
   // Non usiamo pumpAndSettle perché lo spinner anima all'infinito.
   await tester.pump();
-  await Future<void>.delayed(const Duration(seconds: 3));
+  await pumpUntilGone(tester, find.byType(SplashScreen));
   await tester.pumpAndSettle();
 }
 

@@ -21,6 +21,18 @@ export default async function (g, { db }) {
     courses: ['open-lun'],
   });
 
+  // Storico ripetibile a qualunque ora: quattro lezioni nel periodo
+  // (una oltre i 150 giorni del calendario), una troppo vecchia e una futura.
+  for (const [id, days] of [
+    ['oggi-open-am', -181], ['oggi-hyrox', -179], ['oggi-heymamma', -90],
+    ['oggi-pt', 1], ['oggi-open-pm', -7], ['oggi-hyrox-pm', -1],
+  ]) {
+    await db.patch(`courses/${id}`, {
+      startDate: daysFromNow(days, 12),
+      endDate: daysFromNow(days, 13),
+    });
+  }
+
   await g.login();
   await g.waitText('Certificati medici da verificare');
   await g.settle(2000);
@@ -30,9 +42,13 @@ export default async function (g, { db }) {
 
   await g.goTab('Dashboard');
   await g.waitText('Dashboard analisi');
+  const corsi = g.button('Corsi (ultimi 180 giorni) 4');
+  await g.waitFor(corsi);
   await g.settle(2000);
   const inScadenza = g.page.getByRole('button', { name: /^Abbonamenti in scadenza \(prossimi 30 gg\)/ });
   await g.shot('03-dashboard', { highlight: g.page.getByRole('button', { name: /^Clienti con abbonamento attivo/ }) });
+  await g.scroll(700);
+  await g.shot('03-corsi', { highlight: corsi });
   await g.tap(inScadenza);
   await g.dump('drawer');
   await g.shot('04-elenco-csv', { highlight: 'Esporta in CSV' });

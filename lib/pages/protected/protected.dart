@@ -2,8 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:fitrope_app/app_environment.dart';
 import 'package:fitrope_app/api/courses/get_courses.dart';
 import 'package:fitrope_app/api/get_user_data.dart';
-import 'package:fitrope_app/utils/user_cache_manager.dart';
-import 'package:fitrope_app/utils/refresh_manager.dart';
+import 'package:fitrope_app/utils/resume_refresh.dart';
 import 'package:fitrope_app/authentication/is_logged.dart';
 import 'package:fitrope_app/authentication/logout.dart';
 import 'package:fitrope_app/components/loader.dart';
@@ -58,7 +57,7 @@ class _ProtectedState extends State<Protected> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
 
     getAllCourses().then((List<Course> response) {
-      if (mounted) {
+      if (mounted && isCurrentCourseRead(response)) {
         setState(() {
           store.dispatch(SetAllCoursesAction(response));
         });
@@ -100,19 +99,14 @@ class _ProtectedState extends State<Protected> with WidgetsBindingObserver {
   /// Alla ripresa dell'app invalida le cache in-memory e ricarica i dati,
   /// così la lista corsi/iscritti riflette lo stato corrente del server
   /// (vale su tutti i dispositivi/browser).
-  Future<void> _onResumeRefresh() async {
-    invalidateCoursesCache();
-    invalidateAllUserCaches();
-
-    final courses = await getAllCourses(force: true);
-    if (!mounted) return;
-    setState(() {
-      store.dispatch(SetAllCoursesAction(courses));
-    });
-
-    // Propaga il refresh a HomePage / pagine admin e alle card iscritti.
-    RefreshManager().notifyRefresh();
-  }
+  Future<void> _onResumeRefresh() => refreshOnResume(
+        isMounted: () => mounted,
+        onCourses: (courses) {
+          if (isCurrentCourseRead(courses)) {
+            setState(() => store.dispatch(SetAllCoursesAction(courses)));
+          }
+        },
+      );
 
   /// Lega il device all'identità corrente su OneSignal. UNICO punto in
   /// `Protected` che chiama OneSignal: chi aggiunge una chiamata di identità

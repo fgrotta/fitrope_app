@@ -43,20 +43,21 @@ interface UserDocLike {
 //  Finestre giorno in Europe/Rome (DST-aware)
 // ──────────────────────────────────────────────
 
+const romeOffsetFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Europe/Rome",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
 /** Offset (in minuti) di Europe/Rome rispetto a UTC nell'istante `atUtc`. */
 function romeOffsetMinutes(atUtc: Date): number {
-  const dtf = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Europe/Rome",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
   const parts: Record<string, string> = {};
-  for (const p of dtf.formatToParts(atUtc)) parts[p.type] = p.value;
+  for (const p of romeOffsetFormatter.formatToParts(atUtc)) parts[p.type] = p.value;
   const hour = parts.hour === "24" ? "0" : parts.hour;
   const asUtc = Date.UTC(
     Number(parts.year),

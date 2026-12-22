@@ -232,6 +232,14 @@ class MyApp extends StatelessWidget {
         Locale('en', 'US'),
       ],
       initialRoute: INITIAL_ROUTE,
+      // Flutter altrimenti monta anche "/" sotto "/splash": entrambe le
+      // pagine potrebbero avviare il redirect della sessione ripristinata.
+      onGenerateInitialRoutes: (name) => [
+        MaterialPageRoute<void>(
+          settings: RouteSettings(name: name),
+          builder: routes[name]!,
+        ),
+      ],
       routes: routes,
     );
   }

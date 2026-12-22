@@ -37,8 +37,7 @@ import {
 } from "./enrollment/admin";
 import { setAttendanceHandler } from "./enrollment/attendance";
 import {
-  scheduleTrialReminder,
-  sendTrialEnrollmentConfirmation,
+  trialNotifications,
   notifyWaitlistUsers,
   getCourseByUid,
 } from "./enrollment/notify";
@@ -274,22 +273,7 @@ export const subscribeToCourse = onCall(
       { auth: request.auth ?? null, data: request.data },
       admin.firestore(),
       {
-        notifyTrialReminder: (userId, courseId) =>
-          scheduleTrialReminder(
-            admin.firestore(),
-            oneSignalApiKey.value(),
-            userId,
-            courseId,
-            Date.now(),
-          ),
-        notifyTrialConfirmation: (userId, courseId) =>
-          sendTrialEnrollmentConfirmation(
-            admin.firestore(),
-            oneSignalApiKey.value(),
-            userId,
-            courseId,
-            Date.now(),
-          ),
+        ...trialNotifications(admin.firestore(), () => oneSignalApiKey.value()),
         // async: anche un errore sincrono (es. secret non leggibile) diventa un
         // rifiuto, che subscribeToCourseHandler ignora come le altre notifiche.
         // Senza async farebbe fallire un'iscrizione già committata.
