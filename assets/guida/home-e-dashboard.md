@@ -35,11 +35,13 @@ Su telefono e tablet le card sono una sotto l'altra, e quella del regolamento no
 La **Dashboard** (solo da computer) mostra i numeri della palestra, divisi in quattro riquadri:
 
 - **Utenti**: clienti con abbonamento attivo, nuovi iscritti degli ultimi 7 e 30 giorni, suddivisione per tipo di abbonamento e per tipologia (Open o Personal Trainer);
-- **Corsi**: corsi degli ultimi 6 mesi, corsi al completo, tasso di riempimento medio e tipologie;
+- **Corsi** mostra quante lezioni sono iniziate negli ultimi 180 giorni, quante erano al completo, il tasso di riempimento medio e le tipologie. Sono incluse le lezioni in corso ed escluse quelle future.
 - **Abbonamenti**: abbonamenti in scadenza nei prossimi 30 giorni, divisi per tipo, e ingressi medi residui dei pacchetti;
 - **Clienti con nessun abbonamento attivo**: i profili attivi senza nessun abbonamento valido.
 
 ![La Dashboard](img/home-e-dashboard/03-dashboard.png)
+
+![Corsi iniziati negli ultimi 180 giorni](img/home-e-dashboard/03-corsi.png)
 
 Per **clienti** si intendono i profili attivi con almeno un abbonamento non scaduto. **Abbonamenti in scadenza** conta gli abbonamenti, non le persone: un socio con due abbonamenti in scadenza vale due.
 

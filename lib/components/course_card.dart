@@ -46,6 +46,8 @@ class CourseCard extends StatefulWidget {
   final int? capacity;
   final int? subscribed;
   final List<String>? subscribersNames;
+  final Future<List<String>> Function()? loadSubscriberNames;
+  final int rosterVersion;
   final List<FitropeUser>? subscribersUsers;
   final List<FitropeUser>? waitlistUsers;
   final VoidCallback? onDuplicate;
@@ -98,6 +100,8 @@ class CourseCard extends StatefulWidget {
     this.capacity,
     this.subscribed,
     this.subscribersNames,
+    this.loadSubscriberNames,
+    this.rosterVersion = 0,
     this.subscribersUsers,
     this.waitlistUsers,
     this.onDuplicate,
@@ -132,24 +136,80 @@ class _CourseCardState extends State<CourseCard> {
   // sfondo dal tono caldo, dove l'arancione si confondeva.
   static const Color _waitlistColor = Color.fromARGB(255, 37, 99, 235);
 
-  void showSubscribersDialog() {
-    showDialog(
+  DialogRoute<void>? _subscribersDialog;
+  VoidCallback? _reloadSubscribers;
+
+  @override
+  void didUpdateWidget(CourseCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_subscribersDialog != null &&
+        oldWidget.rosterVersion != widget.rosterVersion) {
+      // The dialog lives in a separate route, outside the card's build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _reloadSubscribers?.call();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    final dialog = _subscribersDialog;
+    if (dialog != null) {
+      // A course or identity change replaces the keyed card. Remove only
+      // its own dialog, after the Navigator has finished updating.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (dialog.isActive) dialog.navigator?.removeRoute(dialog);
+      });
+    }
+    super.dispose();
+  }
+
+  Future<void> showSubscribersDialog() async {
+    if (_subscribersDialog != null) return;
+    Future<List<String>>? request;
+    final initialNames = widget.subscribersNames ?? const <String>[];
+    final dialog = DialogRoute<void>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: backgroundColor,
         title: const Text('Iscritti al corso'),
-        content:
-            widget.subscribersNames == null || widget.subscribersNames!.isEmpty
-                ? const Text('Nessun iscritto')
-                : SizedBox(
-                    width: 300,
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: widget.subscribersNames!
-                          .map((name) => ListTile(title: Text(name)))
-                          .toList(),
-                    ),
+        content: StatefulBuilder(
+          builder: (dialogContext, update) {
+            void reload() {
+              if (!mounted || !dialogContext.mounted) return;
+              update(() => request = null);
+            }
+
+            _reloadSubscribers = reload;
+            return FutureBuilder<List<String>>(
+              future: request ??=
+                  mounted ? widget.loadSubscriberNames?.call() : null,
+              initialData: initialNames,
+              builder: (_, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                      heightFactor: 1, child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Text('Impossibile caricare gli iscritti.'),
+                    TextButton(onPressed: reload, child: const Text('Riprova')),
+                  ]);
+                }
+                final names = snapshot.data ?? const <String>[];
+                if (names.isEmpty) return const Text('Nessun iscritto');
+                return SizedBox(
+                  width: 300,
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: names.length,
+                    itemBuilder: (_, i) => ListTile(title: Text(names[i])),
                   ),
+                );
+              },
+            );
+          },
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -161,6 +221,13 @@ class _CourseCardState extends State<CourseCard> {
         ],
       ),
     );
+    _subscribersDialog = dialog;
+    try {
+      await Navigator.of(context, rootNavigator: true).push(dialog);
+    } finally {
+      _subscribersDialog = null;
+      _reloadSubscribers = null;
+    }
   }
 
   void showDeleteConfirmationDialog() {

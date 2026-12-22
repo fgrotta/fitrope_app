@@ -50,6 +50,27 @@ const MONTH_NAMES = [
 
 const ROME_TZ = "Europe/Rome";
 
+const romeOffsetFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: ROME_TZ,
+  hour12: false,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+const romePartsFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: ROME_TZ,
+  hour12: false,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 export interface RomeParts {
   year: number;
   month: number; // 1-12
@@ -61,17 +82,8 @@ export interface RomeParts {
 
 /** Componenti wall-clock di [millis] nel fuso Europe/Rome. (Esportata per i test.) */
 export function romeParts(millis: number): RomeParts {
-  const dtf = new Intl.DateTimeFormat("en-US", {
-    timeZone: ROME_TZ,
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
   const map: Record<string, string> = {};
-  for (const p of dtf.formatToParts(new Date(millis))) map[p.type] = p.value;
+  for (const p of romePartsFormatter.formatToParts(new Date(millis))) map[p.type] = p.value;
   const year = Number(map.year);
   const month = Number(map.month);
   const day = Number(map.day);
@@ -85,18 +97,8 @@ export function romeParts(millis: number): RomeParts {
 
 /** Offset (in millis) di Europe/Rome all'istante [date]. */
 function romeOffsetMillis(date: Date): number {
-  const dtf = new Intl.DateTimeFormat("en-US", {
-    timeZone: ROME_TZ,
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
   const map: Record<string, string> = {};
-  for (const p of dtf.formatToParts(date)) map[p.type] = p.value;
+  for (const p of romeOffsetFormatter.formatToParts(date)) map[p.type] = p.value;
   let hour = Number(map.hour);
   if (hour === 24) hour = 0;
   const asUtc = Date.UTC(
@@ -187,6 +189,42 @@ export async function getCourseByUid(
   return { ref: doc.ref, data: doc.data() };
 }
 
+// Le Promise restano locali alla callable: le due notifiche condividono la
+// lettura in corso, senza anticiparla prima del commit o dei controlli orari.
+function trialReads(db: Firestore) {
+  const courses = new Map<string, ReturnType<typeof getCourseByUid>>();
+  const users = new Map<string, Promise<FsData>>();
+  return {
+    course(id: string) {
+      const current = courses.get(id);
+      if (current) return current;
+      const read = getCourseByUid(db, id);
+      courses.set(id, read);
+      return read;
+    },
+    user(id: string) {
+      const current = users.get(id);
+      if (current) return current;
+      const read = db.collection("users").doc(id).get().then((snap) => snap.data() ?? {});
+      users.set(id, read);
+      return read;
+    },
+  };
+}
+
+/** Callback di una singola richiesta, eseguite solo dopo il commit. */
+export function trialNotifications(
+  db: Firestore, apiKey: () => string, now: () => number = Date.now
+) {
+  const reads = trialReads(db);
+  return {
+    notifyTrialConfirmation: async (userId: string, courseId: string) =>
+      sendTrialEnrollmentConfirmation(db, apiKey(), userId, courseId, now(), reads),
+    notifyTrialReminder: async (userId: string, courseId: string) =>
+      scheduleTrialReminder(db, apiKey(), userId, courseId, now(), reads),
+  };
+}
+
 /**
  * Schedula il promemoria della lezione di prova (giorno prima, 19:00 Europe/Rome).
  * Rispetta il flag `reminderEnabled` del corso e le preferenze notifiche utente.
@@ -196,9 +234,10 @@ export async function scheduleTrialReminder(
   apiKey: string,
   userId: string,
   courseId: string,
-  nowMillis: number
+  nowMillis: number,
+  reads = trialReads(db)
 ): Promise<void> {
-  const course = await getCourseByUid(db, courseId);
+  const course = await reads.course(courseId);
   if (!course) return;
   const courseDoc = course.data;
 
@@ -224,8 +263,7 @@ export async function scheduleTrialReminder(
     sala,
   });
 
-  const userSnap = await db.collection("users").doc(userId).get();
-  const userData = userSnap.data() ?? {};
+  const userData = await reads.user(userId);
   const pushEnabled = userData.pushNotificationsEnabled !== false;
   const email = (userData.email as string | undefined)?.trim();
   const emailEnabled =
@@ -288,9 +326,10 @@ export async function sendTrialEnrollmentConfirmation(
   apiKey: string,
   userId: string,
   courseId: string,
-  nowMillis: number
+  nowMillis: number,
+  reads = trialReads(db)
 ): Promise<void> {
-  const course = await getCourseByUid(db, courseId);
+  const course = await reads.course(courseId);
   if (!course) return;
   const courseDoc = course.data;
 
@@ -299,8 +338,7 @@ export async function sendTrialEnrollmentConfirmation(
   if (startMillis === null || endMillis === null) return;
   if (startMillis <= nowMillis) return; // lezione già iniziata: niente da segnare
 
-  const userSnap = await db.collection("users").doc(userId).get();
-  const userData = userSnap.data() ?? {};
+  const userData = await reads.user(userId);
   const email = (userData.email as string | undefined)?.trim();
   if (userData.emailNotificationsEnabled === false) return;
   if (!isStagingIdentityAllowed(userId, email)) return;

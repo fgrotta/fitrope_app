@@ -1,6 +1,7 @@
 import { Timestamp } from "firebase-admin/firestore";
 import {
   scheduleTrialReminder,
+  trialNotifications,
   sendTrialEnrollmentConfirmation,
   notifyWaitlistUsers,
 } from "../enrollment/notify";
@@ -28,6 +29,7 @@ interface BatchUpdate {
 function makeNotifyDb(store: NotifyStore) {
   const batchUpdates: BatchUpdate[] = [];
   let batchCommits = 0;
+  const reads = { users: 0, courses: 0 };
 
   const db = {
     collection(name: string) {
@@ -36,6 +38,7 @@ function makeNotifyDb(store: NotifyStore) {
           where: (_f: string, _op: string, v: unknown) => ({
             limit: () => ({
               get: async () => {
+                reads.courses++;
                 const entries = Object.entries(store.courses).filter(
                   ([, d]) => d.uid === v
                 );
@@ -57,10 +60,10 @@ function makeNotifyDb(store: NotifyStore) {
           doc: (id: string) => ({
             _kind: "userDoc",
             _id: id,
-            get: async () => ({
-              exists: store.users[id] !== undefined,
-              data: () => store.users[id],
-            }),
+            get: async () => {
+              reads.users++;
+              return { exists: store.users[id] !== undefined, data: () => store.users[id] };
+            },
           }),
           where: (_f: string, _op: string, ids: unknown) => ({
             get: async () => {
@@ -84,7 +87,7 @@ function makeNotifyDb(store: NotifyStore) {
       },
     }),
   };
-  return { db: db as never, batchUpdates, commits: () => batchCommits };
+  return { db: db as never, reads, batchUpdates, commits: () => batchCommits };
 }
 
 function courseDoc(over: Data = {}): Data {
@@ -336,5 +339,48 @@ describe("notifyWaitlistUsers (orchestrazione)", () => {
     expect(
       batchUpdates.filter((u) => u.refKind === "userDoc").map((u) => u.refId)
     ).toEqual(["u-expired"]);
+  });
+});
+
+describe("letture condivise delle notifiche di prova", () => {
+  function fixture() {
+    return makeNotifyDb({ courses: { c1: courseDoc() }, users: { u1: { email: "u@test.it" } } });
+  }
+  async function send(db: never) {
+    const callbacks = trialNotifications(db, () => "key", () => NOW);
+    await Promise.all([
+      callbacks.notifyTrialConfirmation("u1", "c1"),
+      callbacks.notifyTrialReminder("u1", "c1"),
+    ]);
+  }
+
+  test("stessi payload delle due operazioni singole", async () => {
+    const { db } = fixture();
+    await sendTrialEnrollmentConfirmation(db, "key", "u1", "c1", NOW);
+    await scheduleTrialReminder(db, "key", "u1", "c1", NOW);
+    const expected = sentPayloads();
+    fetchMock.mockClear();
+    await send(db);
+    expect(sentPayloads()).toHaveLength(3);
+    expect(sentPayloads()).toEqual(expect.arrayContaining(expected));
+  });
+
+  test("una lettura per risorsa, con isolamento tra invocazioni", async () => {
+    const { db, reads } = fixture();
+    const unused = trialNotifications(db, () => "key");
+    expect(reads).toEqual({ users: 0, courses: 0 });
+    await send(db);
+    expect(reads).toEqual({ users: 1, courses: 1 });
+    await send(db);
+    expect(reads).toEqual({ users: 2, courses: 2 });
+    await unused.notifyTrialConfirmation("u1", "missing");
+    expect(reads).toEqual({ users: 2, courses: 3 });
+  });
+
+  test("un canale offline non blocca gli altri", async () => {
+    const { db } = fixture();
+    fetchMock.mockRejectedValueOnce(new Error("offline"));
+    await send(db);
+    expect(sentPayloads().map(p => p.target_channel).sort()).toEqual(["email", "email", "push"]);
   });
 });

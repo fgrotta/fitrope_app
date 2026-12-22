@@ -1,3 +1,7 @@
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseFirestore;
+import 'package:fitrope_app/state/state.dart';
+import 'package:flutter_redux/flutter_redux.dart';
+import 'package:fitrope_app/utils/course_reports.dart';
 import 'package:fitrope_app/api/courses/get_courses.dart';
 import 'package:fitrope_app/api/courses/subscribe_to_course.dart';
 import 'package:fitrope_app/api/get_user_data.dart';
@@ -33,7 +37,9 @@ import 'package:fitrope_app/utils/attendance_ui_helper.dart';
 import 'package:fitrope_app/utils/refresh_current_user.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.firestore, this.clock});
+  final FirebaseFirestore? firestore;
+  final DateTime Function()? clock;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -41,7 +47,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late FitropeUser user;
-  List<Course> allCourses = [];
+  Map<String, Course> get _coursesByUid => store.state.coursesByUid;
   List<FitropeUser> trainers = [];
   List<FitropeUser> utentiConCertificatoInScadenza = [];
   bool isLoadingCertificati = false;
@@ -58,18 +64,18 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     user = store.state.user!;
-    getTrainers().then((List<FitropeUser> response) {
+    getTrainers(firestore: widget.firestore).then((List<FitropeUser> response) {
       if (!mounted) return;
       setState(() {
         trainers = response;
       });
     });
-    getAllCourses().then((List<Course> response) {
-      if (!mounted) return;
-      setState(() {
-        allCourses = response;
-        store.dispatch(SetAllCoursesAction(response));
-      });
+    getAllCourses(firestore: widget.firestore).then((List<Course> response) {
+      if (!mounted ||
+          !isCurrentCourseRead(response, firestore: widget.firestore)) {
+        return;
+      }
+      store.dispatch(SetAllCoursesAction(response));
     });
 
     // Carica utenti con certificati in scadenza se l'utente è Admin
@@ -116,7 +122,8 @@ class _HomePageState extends State<HomePage> {
     });
 
     try {
-      final utenti = await getUsersWithExpiringCertificates();
+      final utenti =
+          await getUsersWithExpiringCertificates(firestore: widget.firestore);
       if (!mounted) return;
 
       setState(() {
@@ -144,7 +151,8 @@ class _HomePageState extends State<HomePage> {
     });
 
     try {
-      final utenti = await getUsersWithExpiringSubscriptions();
+      final utenti =
+          await getUsersWithExpiringSubscriptions(firestore: widget.firestore);
       if (!mounted) return;
 
       setState(() {
@@ -169,7 +177,7 @@ class _HomePageState extends State<HomePage> {
       _isLoadingLezioniProva = true;
     });
     try {
-      final utenti = await getUsers();
+      final utenti = await getUsers(firestore: widget.firestore);
       if (mounted) {
         setState(() {
           _utentiProva = utenti
@@ -194,7 +202,7 @@ class _HomePageState extends State<HomePage> {
       _isLoadingRegolamento = true;
     });
     try {
-      final utenti = await getUsers();
+      final utenti = await getUsers(firestore: widget.firestore);
       if (mounted) {
         setState(() {
           _utentiSenzaRegolamento = utenti
@@ -234,9 +242,11 @@ class _HomePageState extends State<HomePage> {
     final refreshes = <Future<void>>[
       () async {
         try {
-          final response = await getAllCourses();
-          if (!mounted) return;
-          setState(() => allCourses = response);
+          final response = await getAllCourses(firestore: widget.firestore);
+          if (!mounted ||
+              !isCurrentCourseRead(response, firestore: widget.firestore)) {
+            return;
+          }
           store.dispatch(SetAllCoursesAction(response));
         } catch (error) {
           debugPrint('Errore nell\'aggiornamento dei corsi: $error');
@@ -1170,26 +1180,10 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
-    final now = DateTime.now();
+    final now = (widget.clock ?? DateTime.now)();
     final limit = now.add(const Duration(days: 7));
 
-    final entries = _utentiProva
-        .map((u) {
-          final courses = allCourses
-              .where(
-                (c) =>
-                    u.courses.contains(c.uid) &&
-                    c.startDate.toDate().isAfter(now) &&
-                    c.startDate.toDate().isBefore(limit),
-              )
-              .toList()
-            ..sort(
-              (a, b) => a.startDate.toDate().compareTo(b.startDate.toDate()),
-            );
-          return (u, courses);
-        })
-        .where((e) => e.$2.isNotEmpty)
-        .toList();
+    final entries = coursesInWindow(_utentiProva, _coursesByUid, now, limit);
 
     if (entries.isEmpty) return const SizedBox.shrink();
 
@@ -1209,26 +1203,11 @@ class _HomePageState extends State<HomePage> {
 
     if (_isLoadingLezioniProva) return const SizedBox.shrink();
 
-    final now = DateTime.now();
+    final now = (widget.clock ?? DateTime.now)();
     final limit = now.subtract(const Duration(days: 15));
 
-    final entries = _utentiProva
-        .map((u) {
-          final courses = allCourses
-              .where(
-                (c) =>
-                    u.courses.contains(c.uid) &&
-                    c.startDate.toDate().isAfter(limit) &&
-                    c.startDate.toDate().isBefore(now),
-              )
-              .toList()
-            ..sort(
-              (a, b) => b.startDate.toDate().compareTo(a.startDate.toDate()),
-            );
-          return (u, courses);
-        })
-        .where((e) => e.$2.isNotEmpty)
-        .toList();
+    final entries = coursesInWindow(_utentiProva, _coursesByUid, limit, now,
+        descending: true);
 
     if (entries.isEmpty) return const SizedBox.shrink();
 
@@ -1270,26 +1249,11 @@ class _HomePageState extends State<HomePage> {
     }
 
     // Filtra: utenti senza regolamento che hanno corsi nei prossimi 7 giorni
-    final now = DateTime.now();
+    final now = (widget.clock ?? DateTime.now)();
     final limit = now.add(const Duration(days: 7));
 
-    final entries = _utentiSenzaRegolamento
-        .map((u) {
-          final courses = allCourses
-              .where(
-                (c) =>
-                    u.courses.contains(c.uid) &&
-                    c.startDate.toDate().isAfter(now) &&
-                    c.startDate.toDate().isBefore(limit),
-              )
-              .toList()
-            ..sort(
-              (a, b) => a.startDate.toDate().compareTo(b.startDate.toDate()),
-            );
-          return (u, courses);
-        })
-        .where((e) => e.$2.isNotEmpty)
-        .toList();
+    final entries =
+        coursesInWindow(_utentiSenzaRegolamento, _coursesByUid, now, limit);
 
     if (entries.isEmpty) return const SizedBox.shrink();
 
@@ -1452,7 +1416,7 @@ class _HomePageState extends State<HomePage> {
     required String title,
     required bool expanded,
     required VoidCallback onToggle,
-    required List<Widget> children,
+    required List<Widget> Function() buildChildren,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1485,7 +1449,9 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         if (expanded)
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+          Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: buildChildren()),
       ],
     );
   }
@@ -1499,7 +1465,7 @@ class _HomePageState extends State<HomePage> {
 
     List<Course> futureWaitlistCourses = [];
     for (String courseId in user.waitlistCourses) {
-      Course? course = allCourses.where((c) => c.uid == courseId).firstOrNull;
+      Course? course = _coursesByUid[courseId];
       if (course != null && course.startDate.toDate().isAfter(now)) {
         futureWaitlistCourses.add(course);
       }
@@ -1534,9 +1500,7 @@ class _HomePageState extends State<HomePage> {
 
     for (int n = 0; n < user.courses.length; n++) {
       // Usa course.uid invece di course.id per la sincronizzazione
-      Course? course = allCourses
-          .where((Course course) => course.uid == user.courses[n])
-          .firstOrNull;
+      Course? course = _coursesByUid[user.courses[n]];
       if (course != null && DateTime.now().isBefore(course.endDate.toDate())) {
         render.add(
           CoursePreviewCard(
@@ -1601,7 +1565,13 @@ class _HomePageState extends State<HomePage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StoreConnector<AppState, List<Course>>(
+        distinct: true,
+        converter: (store) => store.state.allCourses,
+        builder: (context, _) => _buildHome(context),
+      );
+
+  Widget _buildHome(BuildContext context) {
     final screenType = breakpointOf(context);
 
     return SingleChildScrollView(
@@ -1718,7 +1688,7 @@ class _HomePageState extends State<HomePage> {
               expanded: _scadenzeExpanded,
               onToggle: () =>
                   setState(() => _scadenzeExpanded = !_scadenzeExpanded),
-              children: [
+              buildChildren: () => [
                 Expanded(child: _buildCertificatiInScadenzaCard()),
                 const SizedBox(width: 16),
                 Expanded(child: _buildAbbonamentiInScadenzaCard()),
@@ -1731,7 +1701,7 @@ class _HomePageState extends State<HomePage> {
               onToggle: () => setState(
                 () => _lezioniProvaExpanded = !_lezioniProvaExpanded,
               ),
-              children: [
+              buildChildren: () => [
                 Expanded(child: _buildLezioniProvaProssimi7Giorni()),
                 const SizedBox(width: 16),
                 Expanded(child: _buildLezioniProvaUltimi15Giorni()),
@@ -1743,7 +1713,8 @@ class _HomePageState extends State<HomePage> {
               expanded: _regolamentoExpanded,
               onToggle: () =>
                   setState(() => _regolamentoExpanded = !_regolamentoExpanded),
-              children: [Expanded(child: _buildUtentiSenzaRegolamentoCard())],
+              buildChildren: () =>
+                  [Expanded(child: _buildUtentiSenzaRegolamentoCard())],
             ),
           ] else ...[
             _buildCertificatiInScadenzaCard(),

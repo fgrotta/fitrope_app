@@ -237,8 +237,7 @@ int dayKeyMillis(int millis) => millis ~/ Duration.millisecondsPerDay;
 void _bump(Map<int, int> counter, int key) =>
     counter[key] = (counter[key] ?? 0) + 1;
 
-Course? _courseById(String? id) =>
-    store.state.allCourses.where((c) => c.uid == id).firstOrNull;
+Course? _courseById(String? id) => store.state.coursesByUid[id];
 
 /// Conta gli ingressi settimanali usati nella settimana di [courseDate].
 ///

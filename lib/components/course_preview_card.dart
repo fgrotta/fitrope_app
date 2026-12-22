@@ -62,8 +62,12 @@ class CoursePreviewCard extends StatefulWidget {
   State<CoursePreviewCard> createState() => _CoursePreviewCardState();
 }
 
+typedef _Roster = (List<FitropeUser>, List<FitropeUser>);
+
 class _CoursePreviewCardState extends State<CoursePreviewCard> {
-  late Future<Map<String, List<Map<String, dynamic>>>> _courseUsersFuture;
+  Future<_Roster>? _courseUsersFuture;
+  Future<List<String>>? _memberNames;
+  int _rosterVersion = 0;
 
   // ----- Presenze -----
   /// Appello (staff titolare): null finché la lista iscritti non viene aperta.
@@ -89,7 +93,7 @@ class _CoursePreviewCardState extends State<CoursePreviewCard> {
   @override
   void initState() {
     super.initState();
-    _courseUsersFuture = _getCourseUsers();
+    _resetRoster();
     // Si aggancia al refresh globale (es. ripresa app) per rileggere
     // la lista iscritti dal server anche se le prop del corso non cambiano.
     RefreshManager().addListener(_refreshUsers);
@@ -106,9 +110,7 @@ class _CoursePreviewCardState extends State<CoursePreviewCard> {
 
   void _refreshUsers() {
     if (!mounted) return;
-    setState(() {
-      _courseUsersFuture = _getCourseUsers();
-    });
+    setState(_resetRoster);
     if (_attendance != null) _loadCourseAttendance(force: true);
     _maybeLoadMyAttendance(force: _myAttendanceRequested);
     // Il Timer si arma solo entro 24h: una PWA rimasta aperta da ieri lo
@@ -122,8 +124,10 @@ class _CoursePreviewCardState extends State<CoursePreviewCard> {
     if (oldWidget.course.uid != widget.course.uid ||
         oldWidget.course.subscribed != widget.course.subscribed ||
         oldWidget.course.waitlist.length != widget.course.waitlist.length ||
-        oldWidget.currentUser.uid != widget.currentUser.uid) {
-      _courseUsersFuture = _getCourseUsers();
+        oldWidget.currentUser.uid != widget.currentUser.uid ||
+        oldWidget.currentUser.role != widget.currentUser.role ||
+        oldWidget.firestore != widget.firestore) {
+      _resetRoster();
     }
     if (oldWidget.course.uid != widget.course.uid ||
         oldWidget.currentUser.uid != widget.currentUser.uid) {
@@ -308,42 +312,42 @@ class _CoursePreviewCardState extends State<CoursePreviewCard> {
     }
   }
 
-  bool _canViewUserDetails() {
-    return widget.currentUser.role == 'Admin' ||
-        widget.currentUser.role == 'Trainer';
+  void _resetRoster() {
+    _rosterVersion++;
+    _memberNames = null;
+    _courseUsersFuture = _isStaff ? _loadStaffRoster() : null;
   }
 
-  Future<Map<String, List<Map<String, dynamic>>>> _getCourseUsers() async {
-    var usersCollection =
-        (widget.firestore ?? FirebaseFirestore.instance).collection('users');
-
-    var subscriberSnapshots = await usersCollection
-        .where('courses', arrayContains: widget.course.uid)
+  Future<List<FitropeUser>> _readUsers(String field) async {
+    final db = widget.firestore ?? FirebaseFirestore.instance;
+    final snapshot = await db
+        .collection('users')
+        .where(field, arrayContains: widget.course.uid)
         .get();
-    final subscribers = subscriberSnapshots.docs.map((doc) {
-      final user = FitropeUser.fromJson(doc.data());
-      return {
-        'displayName':
-            UserDisplayUtils.getDisplayName(user, _canViewUserDetails()),
-        'user': user,
-      };
-    }).toList();
+    return snapshot.docs
+        .map((doc) => FitropeUser.fromJson(doc.data()))
+        .toList();
+  }
 
-    List<Map<String, dynamic>> waitlistUsers = [];
-    if (widget.course.waitlist.isNotEmpty && _canViewUserDetails()) {
-      var waitlistSnapshots = await usersCollection
-          .where('waitlistCourses', arrayContains: widget.course.uid)
-          .get();
-      waitlistUsers = waitlistSnapshots.docs.map((doc) {
-        final user = FitropeUser.fromJson(doc.data());
-        return {
-          'displayName': UserDisplayUtils.getDisplayName(user, true),
-          'user': user,
-        };
-      }).toList();
+  Future<_Roster> _loadStaffRoster() => (
+        _readUsers('courses'),
+        widget.course.waitlist.isEmpty
+            ? Future.value(<FitropeUser>[])
+            : _readUsers('waitlistCourses'),
+      ).wait;
+
+  Future<List<String>> _loadMemberNames(int version) async {
+    if (!mounted || version != _rosterVersion) return [];
+    try {
+      final users = await _readUsers('courses');
+      if (!mounted || version != _rosterVersion) return [];
+      return users
+          .map((u) => UserDisplayUtils.getDisplayName(u, false))
+          .toList();
+    } catch (_) {
+      if (version == _rosterVersion) _memberNames = null;
+      rethrow;
     }
-
-    return {'subscribers': subscribers, 'waitlistUsers': waitlistUsers};
   }
 
   String _buildDescription() {
@@ -367,25 +371,14 @@ class _CoursePreviewCardState extends State<CoursePreviewCard> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<Map<String, List<Map<String, dynamic>>>>(
+    final version = _rosterVersion;
+    return FutureBuilder<_Roster>(
+      key: ValueKey(
+          (widget.course.uid, widget.currentUser.uid, widget.currentUser.role)),
       future: _courseUsersFuture,
       builder: (context, snapshot) {
-        List<String> names = [];
-        List<FitropeUser> users = [];
-        List<FitropeUser> waitlistUsers = [];
-
-        if (snapshot.hasData) {
-          names = snapshot.data!['subscribers']!
-              .map((s) => s['displayName'] as String)
-              .toList();
-          users = snapshot.data!['subscribers']!
-              .map((s) => s['user'] as FitropeUser)
-              .toList();
-          waitlistUsers = snapshot.data!['waitlistUsers']
-                  ?.map((s) => s['user'] as FitropeUser)
-                  .toList() ??
-              [];
-        }
+        final users = snapshot.data?.$1 ?? const <FitropeUser>[];
+        final waitlistUsers = snapshot.data?.$2 ?? const <FitropeUser>[];
 
         // La lista iscritti non compare nei metadati: il conteggio è già nella
         // pill in alto, i nomi nel dialog "Vedi iscritti" (utente) o nel box
@@ -434,10 +427,18 @@ class _CoursePreviewCardState extends State<CoursePreviewCard> {
             },
             capacity: widget.course.capacity,
             subscribed: widget.course.subscribed,
-            subscribersNames: _canViewUserDetails() ? [] : names,
-            subscribersUsers: _canViewUserDetails() ? users : null,
-            waitlistUsers: _canViewUserDetails() ? waitlistUsers : null,
-            showClickableSubscribers: _canViewUserDetails(),
+            rosterVersion: version,
+            loadSubscriberNames: _isStaff
+                ? null
+                : () {
+                    if (!mounted || version != _rosterVersion) {
+                      return Future.value(<String>[]);
+                    }
+                    return _memberNames ??= _loadMemberNames(version);
+                  },
+            subscribersUsers: _isStaff ? users : null,
+            waitlistUsers: _isStaff ? waitlistUsers : null,
+            showClickableSubscribers: _isStaff,
             isAdmin: widget.currentUser.role == 'Admin' ||
                 widget.currentUser.role == 'Trainer',
             userRole: widget.currentUser.role,

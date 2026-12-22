@@ -111,6 +111,14 @@ async function capture(browser, id) {
     },
   );
 
+  // Il login chiama anche il backend, che può contattare OneSignal perfino
+  // nell'emulatore. I profili sintetici della guida devono restare locali.
+  await context.route(
+    (url) => ['localhost', '127.0.0.1'].includes(url.hostname) &&
+      url.pathname.endsWith('/ensureOneSignalUser'),
+    (route) => route.fulfill({ json: { result: {} } }),
+  );
+
   const guide = new Guide(page, { id, outDir, framesDir });
   try {
     await guide.open(APP_URL);

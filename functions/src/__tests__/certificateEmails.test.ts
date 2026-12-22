@@ -354,3 +354,17 @@ describe("template drift guard", () => {
     expect(certificateReminderBody("Mario")).toContain("— Il team Fit House");
   });
 });
+
+describe("certificate formatter reuse", () => {
+  test("alternates winter/summer and dates surrounding DST boundaries", () => {
+    const cases = [
+      ["2026-03-28T12:00:00Z", "2026-03-27T23:00:00Z", "2026-03-28T22:59:59.999Z"],
+      ["2026-03-30T12:00:00Z", "2026-03-29T22:00:00Z", "2026-03-30T21:59:59.999Z"],
+      ["2026-10-24T12:00:00Z", "2026-10-23T22:00:00Z", "2026-10-24T21:59:59.999Z"],
+      ["2026-10-26T12:00:00Z", "2026-10-25T23:00:00Z", "2026-10-26T22:59:59.999Z"],
+    ];
+    for (const [iso, start, end] of [...cases, ...cases.slice().reverse()]) {
+      expect(romeDayWindow(new Date(iso), 0)).toEqual({startMs: Date.parse(start), endMs: Date.parse(end)});
+    }
+  });
+});

@@ -1,7 +1,8 @@
 // Vendored da flutter_design_system (dellarosamarco) commit 2efe29e.
-// Unica modifica locale: colore e dimensione del marker dei giorni "filled".
+// Marker dei giorni con corsi indicizzati per data civile.
 import 'dart:math' as math;
 
+import 'package:fitrope_app/utils/course_snapshot.dart' show calendarDayKey;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -104,7 +105,7 @@ class Calendar extends StatefulWidget {
   /// Called when the user navigates to a new month/year in the picker.
   final ValueChanged<DateTime>? onDisplayedMonthChanged;
 
-  final List<DateTime>? filledDays;
+  final Set<int>? filledDays;
 
   /// The initial display of the calendar picker.
   ///
@@ -467,7 +468,7 @@ class _MonthPicker extends StatefulWidget {
   /// interactive state.
   final DateTime initialMonth;
 
-  final List<DateTime>? filledDays;
+  final Set<int>? filledDays;
 
   /// The current date.
   ///
@@ -866,7 +867,7 @@ class _DayPicker extends StatefulWidget {
   /// This date is highlighted in the picker.
   final DateTime? selectedDate;
 
-  final List<DateTime>? filledDays;
+  final Set<int>? filledDays;
 
   /// The current date at the time the picker is displayed.
   final DateTime currentDate;
@@ -1028,7 +1029,7 @@ class _Day extends StatefulWidget {
   final bool isToday;
   final ValueChanged<DateTime> onChanged;
   final FocusNode? focusNode;
-  final List<DateTime>? filledDays;
+  final Set<int>? filledDays;
 
   @override
   State<_Day> createState() => _DayState();
@@ -1100,17 +1101,6 @@ class _DayState extends State<_Day> {
             shape: dayShape,
           );
 
-    bool isSameDayInArray(DateTime targetDate, List<DateTime> dateArray) {
-      for (DateTime date in dateArray) {
-        if (targetDate.year == date.year &&
-            targetDate.month == date.month &&
-            targetDate.day == date.day) {
-          return true;
-        }
-      }
-      return false;
-    }
-
     Widget dayWidget = DecoratedBox(
       decoration: decoration,
       child: Center(
@@ -1119,8 +1109,8 @@ class _DayState extends State<_Day> {
           children: [
             Text(localizations.formatDecimal(widget.day.day),
                 style: dayStyle?.apply(color: dayForegroundColor)),
-            if (isSameDayInArray((widget.key as ValueKey<DateTime>).value,
-                (widget.filledDays ?? [])))
+            if (widget.filledDays?.contains(calendarDayKey(widget.day)) ??
+                false)
               Container(
                 margin: const EdgeInsets.only(top: 2),
                 width: 6,

@@ -181,3 +181,22 @@ describe("emailTemplates (mirror del client Dart)", () => {
     expect(plural).toContain("3 posti disponibili");
   });
 });
+
+describe("Rome formatters reused across dates", () => {
+  test("alternating dates preserve midnight and both DST transitions", () => {
+    const cases = [
+      ["2026-03-29T00:59:00Z", 3, 29, 1, 59],
+      ["2026-03-29T01:00:00Z", 3, 29, 3, 0],
+      ["2026-10-25T00:59:00Z", 10, 25, 2, 59],
+      ["2026-10-25T01:00:00Z", 10, 25, 2, 0],
+      ["2026-06-09T22:00:00Z", 6, 10, 0, 0],
+      ["2026-01-14T23:00:00Z", 1, 15, 0, 0],
+    ] as const;
+    for (const [iso, month, day, hour, minute] of [...cases, ...cases.slice().reverse()]) {
+      const p = romeParts(Date.parse(iso));
+      expect([p.month, p.day, p.hour, p.minute]).toEqual([month, day, hour, minute]);
+    }
+    expect(romeWallClockToUtcMillis(2026, 3, 30, 19, 0)).toBe(Date.UTC(2026, 2, 30, 17));
+    expect(romeWallClockToUtcMillis(2026, 10, 26, 19, 0)).toBe(Date.UTC(2026, 9, 26, 18));
+  });
+});

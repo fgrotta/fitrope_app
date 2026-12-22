@@ -1,59 +1,95 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fitrope_app/types/course.dart';
+import 'package:fitrope_app/utils/async_read_cache.dart';
 
-// Cache per i corsi
-List<Course>? _cachedCourses;
-DateTime? _lastCacheTime;
-const Duration _cacheDuration = Duration(minutes: 1);
+const dashboardCoursePeriod = Duration(days: 180);
+const _calendarPeriod = Duration(days: 150);
+const _cacheDuration = Duration(minutes: 1);
 
-Future<List<Course>> getAllCourses({bool force = false}) async {
-  // Calcola la data di 45 giorni fa
-  final cutoffDate = DateTime.now().subtract(const Duration(days: 150));
-  final cutoffTimestamp = Timestamp.fromDate(cutoffDate);
+Expando<_CourseCache> _courseCaches = Expando();
 
-  // Controlla se la cache è ancora valida
-  if (_cachedCourses != null && _lastCacheTime != null && !force) {
-    final timeSinceLastCache = DateTime.now().difference(_lastCacheTime!);
-    if (timeSinceLastCache < _cacheDuration) {
-      // Ritorna i dati dalla cache
-      return _cachedCourses!;
-    }
+class _CourseCache {
+  _CourseCache(this.db, this.clock)
+      : recent = AsyncReadCache(_cacheDuration, clock: clock),
+        history = AsyncReadCache(_cacheDuration, clock: clock);
+
+  final FirebaseFirestore db;
+  final DateTime Function() clock;
+  final AsyncReadCache<List<Course>> recent;
+  final AsyncReadCache<List<Course>> history;
+  late DateTime _asOf;
+
+  Future<List<Course>> calendar({bool force = false}) {
+    return recent.read(() {
+      _asOf = clock();
+      history.invalidate();
+      return _readCourses(db.collection('courses').where('startDate',
+          isGreaterThan: Timestamp.fromDate(_asOf.subtract(_calendarPeriod))));
+    }, force: force);
   }
 
-  CollectionReference collectionRef =
-      FirebaseFirestore.instance.collection('courses');
-  // Filtra i corsi con startDate successiva a 45 giorni fa
-  QuerySnapshot querySnapshot = await collectionRef
-      .where('startDate', isGreaterThan: cutoffTimestamp)
-      .get();
+  // La dashboard riusa la lettura del calendario. La query aggiuntiva termina
+  // esattamente sul limite escluso dal calendario, anche a cache calda.
+  Future<List<Course>> withHistory() async {
+    // Avvia entrambe le letture prima del primo await, così un refresh non
+    // può spostare il limite fra le due query.
+    final calendarCourses = calendar();
+    final older = history.read(() => _readCourses(db
+        .collection('courses')
+        .where('startDate',
+            isGreaterThanOrEqualTo:
+                Timestamp.fromDate(_asOf.subtract(dashboardCoursePeriod)))
+        .where('startDate',
+            isLessThanOrEqualTo:
+                Timestamp.fromDate(_asOf.subtract(_calendarPeriod)))));
+    final results = await Future.wait([older, calendarCourses]);
+    return [...results.first, ...results.last];
+  }
+}
 
-  List<Course> courses = [];
+_CourseCache _cacheFor(
+    FirebaseFirestore? firestore, DateTime Function()? clock) {
+  final db = firestore ?? FirebaseFirestore.instance;
+  return _courseCaches[db] ??= _CourseCache(db, clock ?? DateTime.now);
+}
 
-  for (QueryDocumentSnapshot doc in querySnapshot.docs) {
+Future<List<Course>> getAllCourses({
+  bool force = false,
+  FirebaseFirestore? firestore,
+  DateTime Function()? clock,
+}) =>
+    _cacheFor(firestore, clock).calendar(force: force);
+
+Future<List<Course>> getCoursesWithHistory({
+  FirebaseFirestore? firestore,
+  DateTime Function()? clock,
+}) =>
+    _cacheFor(firestore, clock).withHistory();
+
+Future<List<Course>> _readCourses(Query<Map<String, dynamic>> query) async {
+  final snapshot = await query.get();
+  final courses = <Course>[];
+  for (final doc in snapshot.docs) {
     try {
-      // L'id del documento e' la fonte canonica: i documenti legacy possono
-      // non avere id/uid, o contenerne una copia incoerente.
-      final data = Map<String, dynamic>.from(doc.data() as Map<String, dynamic>)
-        ..['id'] = doc.id
-        ..['uid'] = doc.id;
-      final Course course = Course.fromJson(data);
-      courses.add(course);
+      // L'id del documento è la fonte canonica anche per i documenti legacy.
+      courses
+          .add(Course.fromJson({...doc.data(), 'id': doc.id, 'uid': doc.id}));
     } catch (error) {
       // Un record malformato non deve rendere inutilizzabile il calendario.
       // ignore: avoid_print
       print('Corso ${doc.id} non deserializzabile, saltato: $error');
     }
   }
-
-  // Aggiorna la cache
-  _cachedCourses = courses;
-  _lastCacheTime = DateTime.now();
-
   return courses;
 }
 
-// Funzione per invalidare la cache (utile quando si vuole forzare un refresh)
+bool isCurrentCourseRead(List<Course> courses,
+        {FirebaseFirestore? firestore}) =>
+    _courseCaches[firestore ?? FirebaseFirestore.instance]
+        ?.recent
+        .isCurrent(courses) ??
+    false;
+
 void invalidateCoursesCache() {
-  _cachedCourses = null;
-  _lastCacheTime = null;
+  _courseCaches = Expando();
 }

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:fitrope_app/layout/breakpoints.dart';
 import 'package:fitrope_app/router.dart';
-import 'package:fitrope_app/authentication/is_logged.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 // Stesso chunk deferred dell'area protetta usato dal router: pre-caricarlo qui
 // (durante lo splash) evita il loader alla navigazione post-login. L'import è
 // usato solo per `loadLibrary()` (nessun simbolo referenziato) → l'analyzer lo
@@ -13,7 +13,9 @@ import 'package:fitrope_app/pages/protected/protected.dart'
     deferred as protected;
 
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({super.key});
+  const SplashScreen({super.key, this.sessionVerified});
+
+  final Future<bool?> Function()? sessionVerified;
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
@@ -26,20 +28,29 @@ class _SplashScreenState extends State<SplashScreen> {
     // Avvia il download del chunk dell'area protetta in parallelo allo splash
     // (fire-and-forget): se l'utente è loggato, alla navigazione sarà già pronto.
     unawaited(protected.loadLibrary());
-    _navigateToNextScreen();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _navigateToNextScreen();
+    });
   }
 
   Future<void> _navigateToNextScreen() async {
-    // Simula un tempo di caricamento minimo
-    await Future.delayed(const Duration(seconds: 2));
-
-    if (mounted) {
-      if (isLogged()) {
-        Navigator.pushReplacementNamed(context, PROTECTED_ROUTE);
-      } else {
-        Navigator.pushReplacementNamed(context, WELCOME_ROUTE);
-      }
-    }
+    final session = widget.sessionVerified?.call() ??
+        FirebaseAuth.instance
+            .authStateChanges()
+            .first
+            .then((user) => user?.emailVerified);
+    final (verified, _) = await (
+      session.catchError((Object error) {
+        debugPrint('Errore durante il ripristino della sessione: $error');
+        return false;
+      }),
+      Future<void>.delayed(const Duration(milliseconds: 500)),
+    ).wait;
+    if (!mounted) return;
+    Navigator.pushReplacementNamed(
+      context,
+      verified == true ? PROTECTED_ROUTE : WELCOME_ROUTE,
+    );
   }
 
   @override

@@ -1,3 +1,4 @@
+import 'package:fitrope_app/utils/course_reports.dart';
 import 'package:fitrope_app/api/authentication/get_users.dart';
 import 'package:fitrope_app/api/courses/get_courses.dart';
 import 'package:fitrope_app/layout/breakpoints.dart';
@@ -20,7 +21,17 @@ final DateFormat _dashboardUserListDateFormat = DateFormat('dd/MM/yyyy');
 class AdminDashboardPage extends StatefulWidget {
   final void Function(String title, List<FitropeUser> users) onOpenUserList;
 
-  const AdminDashboardPage({super.key, required this.onOpenUserList});
+  final Future<List<FitropeUser>> Function()? loadUsers;
+  final Future<List<Course>> Function()? loadCourses;
+  final DateTime Function()? clock;
+
+  const AdminDashboardPage({
+    super.key,
+    required this.onOpenUserList,
+    this.loadUsers,
+    this.loadCourses,
+    this.clock,
+  });
 
   @override
   State<AdminDashboardPage> createState() => _AdminDashboardPageState();
@@ -31,6 +42,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   List<Course>? _courses;
   bool _loading = true;
   String? _error;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -46,14 +58,23 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Future<void> _loadData() async {
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final users = await getUsers();
-      final courses = await getAllCourses();
-      if (mounted) {
+      late List<FitropeUser> users;
+      late List<Course> courses;
+      await Future.wait<void>([
+        Future.sync(widget.loadUsers ?? getUsers).then((value) {
+          users = value;
+        }),
+        Future.sync(widget.loadCourses ?? getCoursesWithHistory).then((value) {
+          courses = value;
+        }),
+      ]);
+      if (mounted && generation == _loadGeneration) {
         setState(() {
           _users = users;
           _courses = courses;
@@ -61,8 +82,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         });
       }
     } catch (e) {
-      debugPrint('Error loading users: $e');
-      if (mounted) {
+      debugPrint('Error loading dashboard: $e');
+      if (mounted && generation == _loadGeneration) {
         setState(() {
           _error = e.toString();
           _loading = false;
@@ -115,11 +136,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
 
     final users = _users!;
     final courses = _courses!;
-    final now = DateTime.now();
-    final sixMonthsAgo = now.subtract(const Duration(days: 180));
-    final coursesLast6Months = courses
-        .where((c) => c.startDate.toDate().isAfter(sixMonthsAgo))
-        .toList();
+    final now = (widget.clock ?? DateTime.now)();
+    final periodStart = now.subtract(dashboardCoursePeriod);
+    final startedCourses = courses.where((course) {
+      final start = course.startDate.toDate();
+      return !start.isBefore(periodStart) && !start.isAfter(now);
+    }).toList();
     // Le sezioni analitiche guardano solo i clienti: profili attivi con almeno
     // un abbonamento non scaduto. L'ultima sezione elenca il complemento.
     final clients = users
@@ -149,7 +171,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
             ),
             const SizedBox(height: 24),
             _SectionCorsi(
-              courses: coursesLast6Months,
+              courses: startedCourses,
               clients: clients,
               onOpenUserList: widget.onOpenUserList,
             ),
@@ -512,59 +534,25 @@ class _SectionCorsi extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fullCourses =
-        courses.where((c) => c.subscribed >= c.capacity).toList();
-    final full = fullCourses.length;
-    double avgFill = 0;
-    if (courses.isNotEmpty) {
-      var sum = 0.0;
-      for (final c in courses) {
-        if (c.capacity > 0) sum += c.subscribed / c.capacity;
-      }
-      avgFill = sum / courses.length;
-    }
-    final avgFillPercent = (avgFill * 100).toStringAsFixed(1);
-
-    final byTag = <String, int>{};
-    for (final c in courses) {
-      final tag = c.displayTag ?? c.resolvedTypeTag;
-      byTag[tag] = (byTag[tag] ?? 0) + 1;
-    }
-    final tagEntries = byTag.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    final courseIdsLast6Months = courses.map((c) => c.uid).toSet();
-    final usersWithCourseLast6Months = clients
-        .where((u) => u.courses.any((id) => courseIdsLast6Months.contains(id)))
-        .toList();
-    final usersInFullCourse = clients
-        .where(
-            (u) => u.courses.any((id) => fullCourses.any((c) => c.uid == id)))
-        .toList();
-
-    final userListsByTag = tagEntries.map((e) {
-      final tag = e.key;
-      return clients
-          .where((u) => u.courses.any((courseId) {
-                final c = courses.where((c) => c.uid == courseId).firstOrNull;
-                if (c == null) return false;
-                final courseTag = c.displayTag ?? c.resolvedTypeTag;
-                return courseTag == tag;
-              }))
-          .toList();
-    }).toList();
+    const periodLabel = 'Corsi (ultimi 180 giorni)';
+    final report = CourseReport(courses, clients);
+    final avgFillPercent = (report.averageFill * 100).toStringAsFixed(1);
+    final tagEntries = report.tagEntries;
+    final userListsByTag = [
+      for (final entry in tagEntries)
+        report.clientsByTag[entry.key] ?? <FitropeUser>[],
+    ];
 
     return _DashboardCard(
       title: 'Corsi',
       icon: Icons.school,
       children: [
-        _MetricRow('Corsi (ultimi 6 mesi)', '${courses.length}',
+        _MetricRow(periodLabel, '${courses.length}',
             onTap: () => onOpenUserList(
-                'Corsi (ultimi 6 mesi) – utenti iscritti',
-                usersWithCourseLast6Months)),
-        _MetricRow('Corsi al completo', '$full',
-            onTap: () => onOpenUserList(
-                'Corsi al completo – utenti iscritti', usersInFullCourse)),
+                '$periodLabel – utenti iscritti', report.clientsWithCourse)),
+        _MetricRow('Corsi al completo', '${report.full}',
+            onTap: () => onOpenUserList('Corsi al completo – utenti iscritti',
+                report.clientsInFullCourse)),
         _MetricRow('Tasso di riempimento medio', '$avgFillPercent%'),
         if (tagEntries.isNotEmpty) ...[
           const Divider(height: 24),
